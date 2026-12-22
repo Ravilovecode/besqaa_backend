@@ -172,6 +172,55 @@ try {
   });
   check('buyback saved', buyback.data.user?.buybackAmount === 25000);
 
+  console.log('\n▶ Admin: users & buybacks');
+  const adminUsers = await j('GET', '/admin/users', { token: adminToken });
+  const listed = adminUsers.data.users || [];
+  check('admin lists signed-up users', adminUsers.status === 200 && listed.length === 3);
+  check(
+    'newest signup first',
+    listed.every((u, i) => i === 0 || new Date(listed[i - 1].createdAt) >= new Date(u.createdAt))
+  );
+  check(
+    'no password or OTP fields exposed',
+    listed.every((u) => !('password' in u) && !('emailOtp' in u) && !('otpExpiresAt' in u))
+  );
+  const searched = await j('GET', '/admin/users?search=anandtraders.in&verified=true', { token: adminToken });
+  check(
+    'search + verified filter',
+    searched.data.users?.length === 1 && searched.data.users[0].email === 'ravi@anandtraders.in'
+  );
+  const unverifiedUsers = await j('GET', '/admin/users?verified=false', { token: adminToken });
+  check(
+    'unverified filter',
+    unverifiedUsers.data.users?.length === 2 && unverifiedUsers.data.users.every((u) => !u.emailVerified)
+  );
+  await j('PUT', '/auth/me/buyback', {
+    token: userToken,
+    body: { buybacks: [{ date: '2027-03-01', amount: 5000 }, { date: '2026-01-10', amount: 12000 }] },
+  });
+  // Legacy single-entry fields only (accounts saved before multi-buyback support).
+  const User = (await import('./src/models/User.js')).default;
+  await User.updateOne(
+    { email: 'nophone2@anandtraders.in' },
+    { buybackDate: new Date('2026-05-05'), buybackAmount: 7000 }
+  );
+  const adminBuybacks = await j('GET', '/admin/buybacks', { token: adminToken });
+  const rows = adminBuybacks.data.buybacks || [];
+  check(
+    'admin sees every buyback, soonest first, with buyer details',
+    rows.length === 3 &&
+      rows.map((b) => b.amount).join() === '12000,7000,5000' &&
+      rows[0].user.email === 'ravi@anandtraders.in' &&
+      rows[1].user.email === 'nophone2@anandtraders.in'
+  );
+  check(
+    'user list carries normalized buybacks',
+    (await j('GET', '/admin/users?search=nophone2', { token: adminToken })).data.users?.[0]?.buybacks?.[0]
+      ?.amount === 7000
+  );
+  const asBuyer = await j('GET', '/admin/users', { token: userToken });
+  check('buyer token cannot list users', asBuyer.status === 401 || asBuyer.status === 403);
+
   console.log('\n▶ Images (stored in MongoDB)');
   const sharp = (await import('sharp')).default;
   const bigPng = await sharp({
